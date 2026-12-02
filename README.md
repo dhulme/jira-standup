@@ -4,6 +4,8 @@ Electron app for sprint standups with embedded browser windows.
 
 ## Installation
 
+Use Node.js 22.12.0 or newer (required by `@electron/packager`).
+
 ```bash
 npm install
 ```
@@ -23,6 +25,17 @@ npm run build:exe
 The runnable executable is generated at:
 
 `release-builds/Standup App-win32-x64/Standup App.exe`
+
+Packaging uses the maintained `@electron/packager` package; its command is
+still named `electron-packager`.
+
+## Tests
+
+```bash
+npm test
+```
+
+Tests cover embedded panel layout and cleanup using Electron mocks.
 
 ## Features
 

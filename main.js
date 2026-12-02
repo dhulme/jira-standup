@@ -1,4 +1,4 @@
-const { app, BrowserWindow, BrowserView, Menu, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, shell } = require('electron');
 const path = require('path');
 
 const JIRA_BOARD_URL = 'https://redwoodtech.atlassian.net/jira/software/c/projects/WFM/boards/288';
@@ -113,15 +113,14 @@ function createWindow() {
   // Load a simple HTML page with the Unassigned button
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
 
-  // Create left BrowserView for standup page
-  leftView = new BrowserView({
+  leftView = new WebContentsView({
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, 'preload.js')
     }
   });
-  mainWindow.addBrowserView(leftView);
+  mainWindow.contentView.addChildView(leftView);
   const buttonHeight = 30; // Height for the Unassigned button
   const leftViewWidth = 200;
   leftView.webContents.loadURL('https://dhulme.uk/standup/');
@@ -140,14 +139,13 @@ function createWindow() {
     `);
   });
 
-  // Create right BrowserView for JIRA board
-  rightView = new BrowserView({
+  rightView = new WebContentsView({
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true
     }
   });
-  mainWindow.addBrowserView(rightView);
+  mainWindow.contentView.addChildView(rightView);
   rightView.webContents.setWindowOpenHandler(({ url }) => {
     handleJiraNavigation(url);
     return { action: 'deny' };
@@ -179,6 +177,18 @@ function createWindow() {
   mainWindow.on('leave-full-screen', layoutViews);
   mainWindow.once('ready-to-show', layoutViews);
   layoutViews();
+
+  const views = [leftView, rightView];
+  mainWindow.once('closed', () => {
+    for (const view of views) {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.close();
+      }
+    }
+    leftView = null;
+    rightView = null;
+    mainWindow = null;
+  });
 }
 
 // Listen for unassigned button click from the main window
