@@ -1,4 +1,4 @@
-const { app, BrowserWindow, BrowserView, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, BrowserView, Menu, ipcMain, shell } = require('electron');
 const path = require('path');
 
 const JIRA_BOARD_URL = 'https://redwoodtech.atlassian.net/jira/software/c/projects/WFM/boards/288';
@@ -16,6 +16,58 @@ const ALLOWED_HOSTNAMES = [
 let mainWindow;
 let leftView;
 let rightView;
+
+function createMenu() {
+  const openDevTools = (contents) => {
+    if (contents.isDevToolsOpened()) {
+      contents.closeDevTools();
+    } else {
+      contents.openDevTools({ mode: 'detach' });
+    }
+  };
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: 'fileMenu' },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { type: 'separator' },
+        {
+          label: 'Toggle Jira Developer Tools',
+          accelerator: 'CommandOrControl+Shift+I',
+          click: () => rightView && openDevTools(rightView.webContents)
+        },
+        {
+          label: 'Toggle Standup Developer Tools',
+          click: () => leftView && openDevTools(leftView.webContents)
+        },
+        {
+          label: 'Toggle App Developer Tools',
+          click: () => mainWindow && openDevTools(mainWindow.webContents)
+        },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' }
+      ]
+    },
+    { role: 'windowMenu' },
+    { role: 'help' }
+  ]));
+}
+
+function loadJiraUrl(url) {
+  rightView.webContents.loadURL(url).catch((error) => {
+    if (error.code !== 'ERR_ABORTED') {
+      console.error('Failed to load Jira:', error.code || error.message);
+    }
+  });
+}
 
 function isJiraOrSSOUrl(targetUrl) {
   try {
@@ -42,7 +94,7 @@ function handleJiraNavigation(targetUrl) {
   }
 
   if (rightView && rightView.webContents.getURL() !== targetUrl) {
-    rightView.webContents.loadURL(targetUrl);
+    loadJiraUrl(targetUrl);
   }
 }
 
@@ -70,11 +122,8 @@ function createWindow() {
     }
   });
   mainWindow.addBrowserView(leftView);
-  const { height } = mainWindow.getContentBounds();
   const buttonHeight = 30; // Height for the Unassigned button
   const leftViewWidth = 200;
-  leftView.setBounds({ x: 0, y: buttonHeight, width: leftViewWidth, height: height - buttonHeight });
-  leftView.setAutoResize({ width: false, height: true });
   leftView.webContents.loadURL('https://dhulme.uk/standup/');
 
   // Listen for custom events from the standup page
@@ -99,9 +148,6 @@ function createWindow() {
     }
   });
   mainWindow.addBrowserView(rightView);
-  const { width: windowWidth, height: windowHeight } = mainWindow.getContentBounds();
-  rightView.setBounds({ x: leftViewWidth, y: 0, width: windowWidth - leftViewWidth, height: windowHeight });
-  rightView.setAutoResize({ width: true, height: true });
   rightView.webContents.setWindowOpenHandler(({ url }) => {
     handleJiraNavigation(url);
     return { action: 'deny' };
@@ -111,31 +157,46 @@ function createWindow() {
       event.preventDefault();
     }
   });
-  rightView.webContents.loadURL(JIRA_BOARD_URL);
+  rightView.webContents.on('render-process-gone', (_event, details) => {
+    console.error('Jira renderer exited:', details.reason, details.exitCode);
+  });
+  rightView.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+    if (isMainFrame && code !== -3) {
+      console.error('Jira navigation failed:', code, description);
+    }
+  });
+  loadJiraUrl(JIRA_BOARD_URL);
 
-  // Handle window resize to adjust BrowserView bounds
-  mainWindow.on('resize', () => {
-    const { width, height } = mainWindow.getContentBounds();
+  const layoutViews = () => {
+    const { width, height } = mainWindow.isFullScreen()
+      ? mainWindow.getBounds()
+      : mainWindow.getContentBounds();
     leftView.setBounds({ x: 0, y: buttonHeight, width: leftViewWidth, height: height - buttonHeight });
     rightView.setBounds({ x: leftViewWidth, y: 0, width: width - leftViewWidth, height });
-  });
+  };
+  mainWindow.on('resize', layoutViews);
+  mainWindow.on('enter-full-screen', layoutViews);
+  mainWindow.on('leave-full-screen', layoutViews);
+  mainWindow.once('ready-to-show', layoutViews);
+  layoutViews();
 }
 
 // Listen for unassigned button click from the main window
 ipcMain.on('show-unassigned', () => {
   if (rightView) {
-    rightView.webContents.loadURL(`${JIRA_BOARD_URL}?assignee=unassigned`);
+    loadJiraUrl(`${JIRA_BOARD_URL}?filter=${encodeURIComponent(`assignee = `)}`);
   }
 });
 
 // Listen for JIRA URL update requests from the standup page
 ipcMain.on('update-jira-url', (event, jiraFilter) => {
   if (rightView && jiraFilter) {
-    rightView.webContents.loadURL(`${JIRA_BOARD_URL}?assignee=${encodeURIComponent(jiraFilter)}`);
+    loadJiraUrl(`${JIRA_BOARD_URL}?filter=${encodeURIComponent(`assignee = ${jiraFilter}`)}`);
   }
 });
 
 app.whenReady().then(() => {
+  createMenu();
   createWindow();
 
   app.on('activate', () => {
